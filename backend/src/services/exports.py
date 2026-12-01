@@ -4,6 +4,7 @@ from fastapi.responses import FileResponse, Response
 from src.business.profile import PROFILE
 from src.config.settings import ARTIFACTS, Session
 from src.constants.workflow import Decision
+from src.models.calibration import Calibration
 from src.services import reviews, runs
 from src.utils.csv_data import render_csv
 
@@ -29,12 +30,20 @@ def signed_download(run_id):
         review = reviews.lookup(db, run_id)
         if review is None or review.decision != Decision.APPROVE.value:
             raise HTTPException(409, "复核员签发后才能下载交接单。")
+        if not reviews.release_valid(db, run):
+            raise HTTPException(409, "同链双拍标定已撤回，放行资格失效。重新计算通过并签发后恢复。")
+        calibration = db.get(Calibration, run.calibration_id) if run.calibration_id else None
         selected = set(review.samples)
         rows = [
-            {**row, "reviewer": review.reviewer, "review_note": review.note}
+            {
+                **row,
+                "calibration": calibration.name if calibration else "旧机直测",
+                "reviewer": review.reviewer,
+                "review_note": review.note,
+            }
             for row in run.result["rows"] if row["sample_id"] in selected
         ]
-        contents = render_csv(rows, result_keys() + ["reviewer", "review_note"], protect=True)
+        contents = render_csv(rows, result_keys() + ["calibration", "reviewer", "review_note"], protect=True)
         return Response(
             "\ufeff" + contents,
             media_type="text/csv",

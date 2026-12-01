@@ -6,6 +6,8 @@ from sqlalchemy import select
 
 from src.business.profile import PROFILE
 from src.config.settings import Session, redis
+from src.constants.workflow import CalibrationStatus
+from src.models.calibration import Calibration
 from src.models.run import Run
 from src.schemas.resources import run_view
 from src.services import datasets
@@ -33,7 +35,16 @@ def submit(body, actor):
         raise HTTPException(422, f"「{control['label']}」超出允许范围。")
     with Session.begin() as db:
         datasets.require(db, body.dataset_id)
-        run = Run(dataset_id=body.dataset_id, label=body.label, parameter=body.parameter, actor=actor)
+        if body.calibration_id is not None:
+            calibration = db.get(Calibration, body.calibration_id)
+            if calibration is None:
+                raise HTTPException(404, "同链双拍标定不存在。")
+            if calibration.status != CalibrationStatus.ACTIVE.value:
+                raise HTTPException(409, "标定未通过整批验算或已撤回，不能用于试润批判定。")
+        run = Run(
+            dataset_id=body.dataset_id, calibration_id=body.calibration_id,
+            label=body.label, parameter=body.parameter, actor=actor,
+        )
         db.add(run)
         db.flush()
         record(db, actor, "run_queued", run.id)

@@ -24,6 +24,16 @@ class RunRequest(Request):
     dataset_id: Annotated[str, StringConstraints(min_length=36, max_length=36)]
     label: Name
     parameter: FiniteFloat
+    calibration_id: Annotated[str, StringConstraints(min_length=36, max_length=36)] | None = None
+
+
+class CalibrationImport(Request):
+    name: Name
+    csv: Annotated[str, StringConstraints(min_length=1, max_length=1_000_000)]
+
+
+class Withdraw(Request):
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=1000)]
 
 
 class ReviewRequest(Request):

@@ -2,8 +2,8 @@ from fastapi import Response
 
 from src.business.profile import PROFILE
 from src.config.settings import Session
-from src.schemas.resources import dataset_view, review_view, run_view
-from src.services import datasets, reviews, runs
+from src.schemas.resources import calibration_view, dataset_view, review_view, run_view
+from src.services import calibrations, datasets, reviews, runs
 from src.utils.csv_data import render_csv
 
 
@@ -21,9 +21,15 @@ def dataset_csv(dataset_id):
         })
 
 
+def calibration_details(calibration_id):
+    with Session() as db:
+        return calibration_view(calibrations.require(db, calibration_id), include_rows=True)
+
+
 def run_details(run_id):
     with Session() as db:
-        result = run_view(runs.require(db, run_id), include_result=True)
+        run = runs.require(db, run_id)
+        result = run_view(run, include_result=True)
         review = reviews.lookup(db, run_id)
-        result["review"] = review_view(review) if review else None
+        result["review"] = review_view(review, reviews.release_valid(db, run)) if review else None
         return result

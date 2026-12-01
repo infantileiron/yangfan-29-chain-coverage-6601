@@ -8,8 +8,9 @@ from sqlalchemy import and_, or_, select, update
 from src.business.algorithm import analyze
 from src.business.profile import PROFILE
 from src.config.settings import ARTIFACTS, Session
-from src.constants.workflow import Stage
+from src.constants.workflow import CalibrationStatus, Stage
 from src.models.base import new_id, utcnow
+from src.models.calibration import Calibration
 from src.models.dataset import Dataset
 from src.models.run import Run
 from src.services.audit import record
@@ -43,7 +44,17 @@ def claim():
         run.started_at = utcnow()
         run.attempts += 1
         dataset = db.get(Dataset, run.dataset_id)
-        return run.id, run.lease, run.parameter, dataset.rows
+        calibration = None
+        if run.calibration_id is not None:
+            item = db.get(Calibration, run.calibration_id)
+            if item is None or item.status != CalibrationStatus.ACTIVE.value:
+                run.status = Stage.FAILED.value
+                run.error = "同链双拍标定不存在、未通过整批验算或已撤回。请换用有效标定重新提交。"
+                run.finished_at = utcnow()
+                record(db, "worker", "run_failed", run.id)
+                return None
+            calibration = {"id": item.id, "name": item.name, "mapping": item.mapping}
+        return run.id, run.lease, run.parameter, dataset.rows, calibration
 
 
 def verify_result(result):
@@ -62,12 +73,12 @@ def verify_result(result):
 
 
 def execute(job):
-    run_id, lease, parameter, rows = job
+    run_id, lease, parameter, rows, calibration = job
     artifact = None
     result = None
     error = None
     try:
-        result = verify_result(analyze(rows, parameter))
+        result = verify_result(analyze(rows, parameter, calibration))
         artifact = f"{run_id}-{lease}.csv"
         path = ARTIFACTS / artifact
         temporary = path.with_suffix(".tmp")

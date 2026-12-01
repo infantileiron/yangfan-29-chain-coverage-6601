@@ -17,7 +17,8 @@
 | 模块 | 接口 |
 |---|---|
 | 链条覆盖测次 | `GET /api/datasets` 查询，`POST /api/datasets` 按内容哈希登记 CSV |
-| 试润批验算 | `POST /api/runs` 提交异步计算，`GET /api/runs/{id}` 读取状态、结果和指标 |
+| 同链双拍标定 | `GET /api/calibrations` 查询，`POST /api/calibrations` 登记双拍 CSV 并留出整批验算，`POST /api/calibrations/{id}/withdraw` 撤回 |
+| 试润批验算 | `POST /api/runs` 提交异步计算（可引用标定），`GET /api/runs/{id}` 读取状态、结果和指标 |
 | 抽验决定 | `GET /api/domain/chain-inspection/{run_id}` 提供下游结构化数据，`GET /api/runs/{id}/csv` 导出明细 |
 | 绑批取样卡 | `POST /api/runs/{id}/review` 复核签发，`GET /api/runs/{id}/handoff.csv` 导出已签发项目 |
 | 审计 | `GET /api/audit` 读取导入、计算、签发、退回记录 |
@@ -42,6 +43,24 @@
 运行参数 `coverage_floor` 默认 0.9，范围 0.75–0.99。单件覆盖严格低于该阈值时计入低覆盖。
 
 数据不足或输入口径不成立时，任务返回 `failed` 及诊断信息。演示使用固定种子；可用数据版本 SHA-256、运行参数与依赖版本复现。
+
+## 同链双拍标定
+
+新相机的读数和旧机对不上时，把同一链条用新旧两机各拍一次（同链双拍），登记成双拍 CSV。系统按批号 SHA-256 固定留出一整个双拍批，用其余批拟合「新机读数 → 旧机读数区间」的换算：内点用最近邻分位数区间（名义水平 95%），零覆盖与满覆盖端点各用单侧分位数。留出批验算要求零覆盖、满覆盖和其余读数三层各覆盖至少九成旧机实测，任一层不达标则标定记为 `failed`，不能用于判定。
+
+提交计算单时以 `calibration_id` 引用验算通过的标定后，每条试润链条的新机读数先换算成旧机读数区间：区间整体低于覆盖线才算确定低覆盖，整体不低于覆盖线才算确定合格。按最好与最差两种极端计数分别套用原判定规则，结论一致的批次照原规则处置；不一致的批次记为「复拍待定」，取样卡只列出可能改变判定的链条序位，用旧机复拍这些序位、更新测次后重新计算。
+
+双拍记录撤回后，引用该标定的放行资格立即失效：交接单停止下载、抽验卡不再显示可放行、同标定的计算单禁止签发，须换用有效标定重新计算通过并签发才恢复。撤回与签发并发时对标定行加锁串行，旧结果不能放行。交接单以 `reason`（判定依据）与 `calibration`（标定版本或旧机直测）两列注明判定依据。
+
+| 双拍 CSV 字段 | 含义 | 格式 |
+|---|---|---|
+| `pair_id` | 双拍编号 | text |
+| `lot_id` | 双拍批号 | text |
+| `chain_no` | 链条挂架序位 | 1–1000 |
+| `old_inspected_pixels` | 旧机有效像素计数 | 100–1000000 |
+| `old_lubed_pixels` | 旧机润滑像素计数 | 0–1000000 |
+| `new_inspected_pixels` | 新机有效像素计数 | 100–1000000 |
+| `new_lubed_pixels` | 新机润滑像素计数 | 0–1000000 |
 
 ## 启动
 
@@ -72,7 +91,7 @@ curl -fsS http://127.0.0.1:19508/api/auth/login \
 
 ## 演示班次
 
-种子数据 `踏林_双工艺链条润滑抽验_2026-11-29.csv` 的文件可从数据版本接口导出。
+种子数据 `踏林_双工艺链条润滑抽验_2026-11-29.csv` 的文件可从数据版本接口导出；另登记同链双拍标定 `踏林_同链双拍标定_2026-12-01.csv`（6 个双拍批、120 对链条，留出整批验算通过）。
 
 1. 08:20 导入踏林_双工艺链条润滑抽验_2026-11-29.csv。
 2. 08:35 核实两道工艺各有 4 个历史批，合计 192 条历史图样，另有 4 个独立试润批。
@@ -81,13 +100,15 @@ curl -fsS http://127.0.0.1:19508/api/auth/login \
 5. 09:10 按盲抽卡从 TL-PO03 的未测挂架序位补取独立链条。
 6. 09:25 复核员勾选并签发 TL-PW01，备件班核对签发状态后办理入库。
 
+换新相机后：导入新机试润测次，提交计算单时引用双拍标定；读数跨线的批次按复拍卡用旧机补拍；若双拍记录被撤回，相关放行资格随即失效，换用有效标定重算通过并签发后恢复。
+
 ## 维护
 
 - 在容器内重播 seed，执行 `docker compose exec -T backend python -m scripts.seed_demo`。同内容只登记一次。
 - 本地开发可安装 `backend/requirements.txt`，进入 `backend/` 后为 API 与 worker 设置相同的数据库和 Redis 连接，再分别运行 `uvicorn src.main:app` 和 `python -m src.worker`。
-- `backend/src/business` 存放数据生成、核心算法和业务交接，`models/routes/services` 管理存储、认证、任务和复核，`scripts/seed_demo.py` 与 `migrations` 负责初始化。
+- `backend/src/business` 存放数据生成、核心算法、双拍标定和业务交接，`models/routes/services` 管理存储、认证、任务和复核，`scripts/seed_demo.py` 与 `migrations` 负责初始化。
 - `BACKEND_PORT`、`DB_PORT` 控制本机端口，`SEED_DEMO` 控制启动演示数据，`DB_PASSWORD` 和 `JWT_SECRET` 配置连接与签名。部署时使用独立签名密钥及数据库密码，并关闭演示数据。
-- `Role`、`Stage`、`Decision` 位于 `src/constants/workflow.py`，用于 JWT、运行响应和复核接口。
+- `Role`、`Stage`、`Decision`、`CalibrationStatus` 位于 `src/constants/workflow.py`，用于 JWT、运行响应、复核接口和标定状态。
 - 停止本项目用 `docker compose down`，保留数据库与计算产物命名卷。
 
 本项目采用 MIT 许可，详见 LICENSE。

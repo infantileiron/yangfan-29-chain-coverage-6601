@@ -17,3 +17,9 @@ class Stage(str, Enum):
 class Decision(str, Enum):
     APPROVE = "approve"
     HOLD = "hold"
+
+
+class CalibrationStatus(str, Enum):
+    ACTIVE = "active"
+    FAILED = "failed"
+    WITHDRAWN = "withdrawn"

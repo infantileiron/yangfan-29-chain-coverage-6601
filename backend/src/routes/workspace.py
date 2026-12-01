@@ -3,8 +3,8 @@ from fastapi import APIRouter, Depends
 from src.business.profile import PROFILE
 from src.controllers import workspace
 from src.routes.dependencies import analyst, current_account, reviewer
-from src.schemas.requests import Import, ReviewRequest, RunRequest
-from src.services import audit, datasets, exports, reviews, runs
+from src.schemas.requests import CalibrationImport, Import, ReviewRequest, RunRequest, Withdraw
+from src.services import audit, calibrations, datasets, exports, reviews, runs
 
 router = APIRouter(dependencies=[Depends(current_account)])
 
@@ -26,6 +26,24 @@ def import_dataset(body: Import, account=Depends(analyst)):
 
 router.add_api_route("/datasets/{dataset_id}", workspace.dataset_details, methods=["GET"])
 router.add_api_route("/datasets/{dataset_id}/csv", workspace.dataset_csv, methods=["GET"])
+
+
+@router.get("/calibrations")
+def list_calibrations():
+    return calibrations.list_calibrations()
+
+
+@router.post("/calibrations", status_code=201)
+def import_calibration(body: CalibrationImport, account=Depends(analyst)):
+    return calibrations.register(body.name, body.csv, account.email)
+
+
+router.add_api_route("/calibrations/{calibration_id}", workspace.calibration_details, methods=["GET"])
+
+
+@router.post("/calibrations/{calibration_id}/withdraw")
+def withdraw_calibration(calibration_id: str, body: Withdraw, account=Depends(analyst)):
+    return calibrations.withdraw(calibration_id, body.reason, account.email)
 
 
 @router.get("/runs")

@@ -10,6 +10,37 @@ def image(lot_id, stage, recipe, total, index, covered):
     }
 
 
+def dual_capture(pair_id, lot_id, index, old, new):
+    return {
+        "pair_id": pair_id, "lot_id": lot_id, "chain_no": index,
+        "old_inspected_pixels": 1000, "old_lubed_pixels": old,
+        "new_inspected_pixels": 1000, "new_lubed_pixels": new,
+    }
+
+
+def demo_dual_capture_rows():
+    """新旧两机同链双拍：新机读数整体略偏高并带噪声，含零覆盖与满覆盖端点。"""
+    rng = Random(261201)
+    rows = []
+    for batch in range(1, 7):
+        lot_id = f"TL-CAL{batch:02}"
+        for chain in range(1, 21):
+            if chain == 1 or (chain == 3 and batch % 2 == 0):
+                old = 0
+            elif chain == 2 or (chain == 3 and batch % 2 == 1):
+                old = 1000
+            else:
+                old = rng.randint(720, 999)
+            if old == 0:
+                new = 0 if rng.random() < 0.6 else rng.randint(0, 30)
+            elif old == 1000:
+                new = 1000 if rng.random() < 0.6 else rng.randint(960, 1000)
+            else:
+                new = min(1000, max(0, round(old * 1.03 + 12 + rng.uniform(-12, 12))))
+            rows.append(dual_capture(f"{lot_id}-{chain:03}", lot_id, chain, old, new))
+    return rows
+
+
 def demo_rows():
     rng = Random(291129)
     rows = []
